@@ -1,7 +1,6 @@
 import React, { useState } from "react";
 import {
   Alert,
-  Button,
   Image,
   Pressable,
   ScrollView,
@@ -64,6 +63,7 @@ export default function App() {
     });
 
     if (!result.canceled) {
+      resetMeasurementFlow();
       setImageUri(result.assets[0].uri);
       setScreen("measure");
     }
@@ -76,52 +76,100 @@ export default function App() {
     });
 
     if (!result.canceled) {
+      resetMeasurementFlow();
       setImageUri(result.assets[0].uri);
       setScreen("measure");
     }
   }
 
+  function resetMeasurementFlow() {
+    setCurrentMeasurementIndex(0);
+    setCurrentPoints([]);
+    setResults([]);
+  }
+
   function handleImageTap(event) {
-    const { locationX, locationY } = event.nativeEvent;
-
-    const newPoints = [...currentPoints, { x: locationX, y: locationY }];
-    setCurrentPoints(newPoints);
-
-    if (newPoints.length === 2) {
-      const [a, b] = newPoints;
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const pixelDistance = Math.sqrt(dx * dx + dy * dy);
-
-      const pixelsPerInch = IMAGE_WIDTH / MAT_WIDTH_INCHES;
-      const inches = pixelDistance / pixelsPerInch;
-
-      const measurementName = MEASUREMENTS[currentMeasurementIndex].name;
-
-      setResults([
-        ...results,
-        {
-          name: measurementName,
-          value: inches,
-        },
-      ]);
-
-      setCurrentPoints([]);
-
-      if (currentMeasurementIndex < MEASUREMENTS.length - 1) {
-        setCurrentMeasurementIndex(currentMeasurementIndex + 1);
-      } else {
-        setScreen("results");
-      }
+    if (currentPoints.length >= 2) {
+      return;
     }
+
+    const { locationX, locationY } = event.nativeEvent;
+    setCurrentPoints([...currentPoints, { x: locationX, y: locationY }]);
+  }
+
+  function calculateCurrentMeasurement() {
+    if (currentPoints.length !== 2) {
+      return null;
+    }
+
+    const [a, b] = currentPoints;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const pixelDistance = Math.sqrt(dx * dx + dy * dy);
+
+    const pixelsPerInch = IMAGE_WIDTH / MAT_WIDTH_INCHES;
+    return pixelDistance / pixelsPerInch;
+  }
+
+  function confirmMeasurement() {
+    const inches = calculateCurrentMeasurement();
+
+    if (!inches) {
+      Alert.alert("Two points needed", "Please tap two points first.");
+      return;
+    }
+
+    const measurementName = MEASUREMENTS[currentMeasurementIndex].name;
+
+    setResults([
+      ...results,
+      {
+        name: measurementName,
+        value: inches,
+        points: currentPoints,
+      },
+    ]);
+
+    setCurrentPoints([]);
+
+    if (currentMeasurementIndex < MEASUREMENTS.length - 1) {
+      setCurrentMeasurementIndex(currentMeasurementIndex + 1);
+    } else {
+      setScreen("results");
+    }
+  }
+
+  function undoLastPoint() {
+    setCurrentPoints(currentPoints.slice(0, -1));
+  }
+
+  function resetCurrentPoints() {
+    setCurrentPoints([]);
   }
 
   function resetAll() {
     setScreen("home");
     setImageUri(null);
-    setCurrentMeasurementIndex(0);
-    setCurrentPoints([]);
-    setResults([]);
+    resetMeasurementFlow();
+  }
+
+  function getLineStyle() {
+    if (currentPoints.length !== 2) {
+      return null;
+    }
+
+    const [a, b] = currentPoints;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const length = Math.sqrt(dx * dx + dy * dy);
+    const angle = Math.atan2(dy, dx) * (180 / Math.PI);
+
+    return {
+      width: length,
+      left: a.x,
+      top: a.y,
+      transform: [{ rotate: `${angle}deg` }],
+    };
   }
 
   if (screen === "home") {
@@ -180,6 +228,9 @@ export default function App() {
         ? currentMeasurement.firstPoint
         : currentMeasurement.secondPoint;
 
+    const previewValue = calculateCurrentMeasurement();
+    const lineStyle = getLineStyle();
+
     return (
       <ScrollView contentContainerStyle={styles.measureContainer}>
         <Text style={styles.stepText}>
@@ -189,11 +240,10 @@ export default function App() {
         <Text style={styles.pageTitle}>{currentMeasurement.name}</Text>
         <Text style={styles.prompt}>{prompt}</Text>
 
-        <Pressable
-          style={styles.imageWrapper}
-          onPress={handleImageTap}
-        >
+        <Pressable style={styles.imageWrapper} onPress={handleImageTap}>
           <Image source={{ uri: imageUri }} style={styles.image} />
+
+          {lineStyle && <View style={[styles.measurementLine, lineStyle]} />}
 
           {currentPoints.map((point, index) => (
             <View
@@ -209,8 +259,35 @@ export default function App() {
           ))}
         </Pressable>
 
+        {previewValue && (
+          <View style={styles.previewBox}>
+            <Text style={styles.previewLabel}>Preview</Text>
+            <Text style={styles.previewValue}>{previewValue.toFixed(1)}"</Text>
+          </View>
+        )}
+
+        <View style={styles.actionRow}>
+          <Pressable style={styles.smallButton} onPress={undoLastPoint}>
+            <Text style={styles.smallButtonText}>Undo</Text>
+          </Pressable>
+
+          <Pressable style={styles.smallButton} onPress={resetCurrentPoints}>
+            <Text style={styles.smallButtonText}>Reset</Text>
+          </Pressable>
+        </View>
+
+        <Pressable
+          style={[
+            styles.primaryButton,
+            currentPoints.length < 2 && styles.disabledButton,
+          ]}
+          onPress={confirmMeasurement}
+        >
+          <Text style={styles.primaryButtonText}>Confirm Measurement</Text>
+        </Pressable>
+
         <Text style={styles.helperText}>
-          Tap two points on the photo. The app will move to the next measurement.
+          Tap two points. Review the line, then confirm when it looks right.
         </Text>
       </ScrollView>
     );
@@ -306,6 +383,10 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     alignItems: "center",
     marginBottom: 14,
+    width: "100%",
+  },
+  disabledButton: {
+    opacity: 0.45,
   },
   primaryButtonText: {
     color: "#FFF",
@@ -364,12 +445,59 @@ const styles = StyleSheet.create({
     backgroundColor: "#FF3B30",
     borderWidth: 2,
     borderColor: "#FFF",
+    zIndex: 3,
+  },
+  measurementLine: {
+    position: "absolute",
+    height: 4,
+    backgroundColor: "#2563FF",
+    transformOrigin: "left center",
+    zIndex: 2,
+  },
+  previewBox: {
+    marginTop: 16,
+    backgroundColor: "#FFF",
+    borderRadius: 16,
+    paddingVertical: 12,
+    paddingHorizontal: 24,
+    borderWidth: 1,
+    borderColor: "#EAEAEA",
+    alignItems: "center",
+  },
+  previewLabel: {
+    fontSize: 13,
+    color: "#777",
+  },
+  previewValue: {
+    fontSize: 28,
+    fontWeight: "800",
+    color: "#111",
+  },
+  actionRow: {
+    flexDirection: "row",
+    gap: 12,
+    marginTop: 16,
+    marginBottom: 14,
+    width: "100%",
+  },
+  smallButton: {
+    flex: 1,
+    backgroundColor: "#FFF",
+    padding: 14,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: "#DDD",
+    alignItems: "center",
+  },
+  smallButtonText: {
+    fontWeight: "700",
+    color: "#111",
   },
   helperText: {
     fontSize: 14,
     color: "#777",
     textAlign: "center",
-    marginTop: 16,
+    marginTop: 4,
     lineHeight: 20,
   },
   resultBox: {
